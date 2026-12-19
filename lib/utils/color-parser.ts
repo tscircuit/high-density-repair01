@@ -3,6 +3,7 @@
  * It parses hex and functional CSS colors with simple character scanning.
  */
 export const transparentizeColor = (amount: number, color: string) => {
+  if (!Number.isFinite(amount)) return color
   const clamp01 = (value: number) => Math.min(1, Math.max(0, value))
   const isWhitespace = (char: string) =>
     char === " " || char === "\n" || char === "\r" || char === "\t"
@@ -15,12 +16,18 @@ export const transparentizeColor = (amount: number, color: string) => {
 
     return value.slice(start, end)
   }
-  const parseNumber = (value: string) => {
+  const parseAlpha = (value: string) => {
     const trimmed = trimWhitespace(value)
     if (!trimmed) return null
 
-    const parsed = Number.parseFloat(trimmed)
-    return Number.isFinite(parsed) ? parsed : null
+    const isPercentage = trimmed.endsWith("%")
+    const numericPart = isPercentage ? trimmed.slice(0, -1) : trimmed
+    if (!numericPart) return null
+
+    const parsed = Number(numericPart)
+    if (!Number.isFinite(parsed)) return null
+
+    return isPercentage ? parsed / 100 : parsed
   }
   const splitTopLevelArgs = (value: string) => {
     const args: string[] = []
@@ -113,7 +120,7 @@ export const transparentizeColor = (amount: number, color: string) => {
   if (name === "hsla" || name === "rgba") {
     if (args.length !== 4) return color
 
-    const alpha = parseNumber(args[3])
+    const alpha = parseAlpha(args[3])
     if (alpha === null) return color
 
     return `${name}(${args[0]}, ${args[1]}, ${args[2]}, ${formatAlpha(

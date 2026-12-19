@@ -293,6 +293,18 @@ const getEndpointPorts = (
   const swappedDistance =
     getDistance(startPoint, secondPort) + getDistance(endPoint, firstPort)
 
+  if (Math.abs(directDistance - swappedDistance) <= POSITION_EPSILON) {
+    const directLayerMismatches =
+      (startPoint.z === firstPort.z ? 0 : 1) +
+      (endPoint.z === secondPort.z ? 0 : 1)
+    const swappedLayerMismatches =
+      (startPoint.z === secondPort.z ? 0 : 1) +
+      (endPoint.z === firstPort.z ? 0 : 1)
+    return directLayerMismatches <= swappedLayerMismatches
+      ? { startPort: firstPort, endPort: secondPort }
+      : { startPort: secondPort, endPort: firstPort }
+  }
+
   return directDistance <= swappedDistance
     ? { startPort: firstPort, endPort: secondPort }
     : { startPort: secondPort, endPort: firstPort }

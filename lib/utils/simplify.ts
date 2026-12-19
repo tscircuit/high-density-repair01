@@ -246,6 +246,19 @@ const appendVia = (vias: ViaPoint[], point: RoutePoint) => {
   vias.push(nextVia)
 }
 
+const deriveVias = (points: RoutePoint[]): ViaPoint[] => {
+  const vias: ViaPoint[] = []
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const current = points[index]
+    const next = points[index + 1]
+    if (!current || !next) continue
+    if (current.z === next.z) continue
+    if (Math.hypot(current.x - next.x, current.y - next.y) > 1e-6) continue
+    appendVia(vias, current)
+  }
+  return vias
+}
+
 export const simplifyRoute = (
   route: HighDensityIntraNodeRoute,
   targetSegmentCount = DEFAULT_TARGET_SEGMENTS,
@@ -279,7 +292,6 @@ export const simplifyRoute = (
   )
 
   const simplifiedPoints: RoutePoint[] = []
-  const simplifiedVias: ViaPoint[] = []
 
   for (let index = 0; index < sampledSections.length; index += 1) {
     const sectionPoints = sampledSections[index]
@@ -305,7 +317,6 @@ export const simplifyRoute = (
     }
 
     if (lastPoint.z !== firstPoint.z) {
-      appendVia(simplifiedVias, firstPoint)
       appendPoint(simplifiedPoints, {
         x: firstPoint.x,
         y: firstPoint.y,
@@ -321,17 +332,38 @@ export const simplifyRoute = (
   const firstOriginalPoint = route.route[0]
   const lastOriginalPoint = route.route.at(-1)
   if (firstOriginalPoint && simplifiedPoints.length > 0) {
-    simplifiedPoints[0] = copyPointExact(firstOriginalPoint)
+    const firstExact = copyPointExact(firstOriginalPoint)
+    const firstSimplified = simplifiedPoints[0]!
+    if (firstExact.z !== firstSimplified.z) {
+      simplifiedPoints[0] = {
+        ...firstSimplified,
+        x: firstExact.x,
+        y: firstExact.y,
+      }
+      simplifiedPoints.unshift(firstExact)
+    } else {
+      simplifiedPoints[0] = firstExact
+    }
   }
   if (lastOriginalPoint && simplifiedPoints.length > 1) {
-    simplifiedPoints[simplifiedPoints.length - 1] =
-      copyPointExact(lastOriginalPoint)
+    const lastExact = copyPointExact(lastOriginalPoint)
+    const lastSimplified = simplifiedPoints[simplifiedPoints.length - 1]!
+    if (lastExact.z !== lastSimplified.z) {
+      simplifiedPoints[simplifiedPoints.length - 1] = {
+        ...lastSimplified,
+        x: lastExact.x,
+        y: lastExact.y,
+      }
+      simplifiedPoints.push(lastExact)
+    } else {
+      simplifiedPoints[simplifiedPoints.length - 1] = lastExact
+    }
   }
 
   return {
     ...route,
     route: simplifiedPoints,
-    vias: simplifiedVias,
+    vias: deriveVias(simplifiedPoints),
   }
 }
 
