@@ -25,6 +25,7 @@ import {
   findNewProperSegmentCrossings,
   preconditionRoutesForNewCrossings,
 } from "./utils/high-density-force-improve-topology"
+import { visitProjectionSegmentPairs } from "./utils/visitProjectionSegmentPairs"
 
 type Vector = {
   x: number
@@ -1218,64 +1219,22 @@ const projectSegmentSegmentClearance = (params: {
 }) => {
   const { routes, node, segments, movableRouteIndexes } = params
   let changed = false
-  const segmentIndices = [...segments.keys()]
-  let movableSegmentIndices = segmentIndices
-  if (movableRouteIndexes) {
-    movableSegmentIndices = segmentIndices.filter((index) =>
-      movableRouteIndexes.has(segments[index]!.routeIndex),
-    )
-  }
-
-  for (let leftIndex = 0; leftIndex < segments.length; leftIndex += 1) {
-    const left = segments[leftIndex]
-    if (!left) continue
-
-    const leftMovable =
-      !movableRouteIndexes || movableRouteIndexes.has(left.routeIndex)
-    let rightSegmentIndices = segmentIndices
-    if (!leftMovable) rightSegmentIndices = movableSegmentIndices
-    for (const rightIndex of rightSegmentIndices) {
-      if (rightIndex <= leftIndex) continue
-      const right = segments[rightIndex]
-      if (
-        !right ||
-        left.z !== right.z ||
-        left.rootConnectionName === right.rootConnectionName
-      ) {
-        continue
-      }
-
-      const rightMovable =
-        !movableRouteIndexes || movableRouteIndexes.has(right.routeIndex)
+  visitProjectionSegmentPairs(
+    segments,
+    movableRouteIndexes,
+    { traceClearance: RELAXED_TRACE_CLEARANCE, slack: CLEARANCE_SLACK },
+    (leftIndex, rightIndex, requiredDistance, leftMovable, rightMovable) => {
+      const left = segments[leftIndex]!
+      const right = segments[rightIndex]!
       const movableCount = Number(leftMovable) + Number(rightMovable)
-      if (movableCount === 0) continue
-
-      const requiredDistance =
-        left.traceRadius +
-        right.traceRadius +
-        RELAXED_TRACE_CLEARANCE +
-        CLEARANCE_SLACK
-      if (
-        Math.max(left.start.x, left.end.x) + requiredDistance <=
-          Math.min(right.start.x, right.end.x) ||
-        Math.max(right.start.x, right.end.x) + requiredDistance <=
-          Math.min(left.start.x, left.end.x) ||
-        Math.max(left.start.y, left.end.y) + requiredDistance <=
-          Math.min(right.start.y, right.end.y) ||
-        Math.max(right.start.y, right.end.y) + requiredDistance <=
-          Math.min(left.start.y, left.end.y)
-      ) {
-        continue
-      }
-
       const [candidate] = getProjectionSegmentDistanceCandidates(left, right)
-      if (!candidate) continue
+      if (!candidate) return false
 
       const separationX = candidate.leftPoint.x - candidate.rightPoint.x
       const separationY = candidate.leftPoint.y - candidate.rightPoint.y
       const distance = getVectorLength(separationX, separationY)
       const penetration = requiredDistance - distance
-      if (penetration <= 0) continue
+      if (penetration <= 0) return false
 
       const leftVectorX = left.end.x - left.start.x
       const leftVectorY = left.end.y - left.start.y
@@ -1306,19 +1265,19 @@ const projectSegmentSegmentClearance = (params: {
             t: candidate.leftT,
           }) || changed
       }
-      if (rightMovable) {
-        changed =
-          distributeProjectionSegmentMove({
-            routes,
-            segment: right,
-            dx: -directionX * move,
-            dy: -directionY * move,
-            node,
-            t: candidate.rightT,
-          }) || changed
-      }
-    }
-  }
+      if (!rightMovable) return false
+      const movedRight = distributeProjectionSegmentMove({
+        routes,
+        segment: right,
+        dx: -directionX * move,
+        dy: -directionY * move,
+        node,
+        t: candidate.rightT,
+      })
+      changed ||= movedRight
+      return movedRight
+    },
+  )
 
   return changed
 }
