@@ -9,6 +9,7 @@ import {
   type ProjectionSegment,
 } from "./force-improve-segment-helpers"
 import { getVectorLength } from "./getVectorLength"
+import { visitProjectionSegmentPairs } from "./visitProjectionSegmentPairs"
 
 type SegmentPairSelector = {
   leftRouteIndex: number
@@ -112,36 +113,13 @@ export const findNewProperSegmentCrossings = (
   const originalSegmentIndex = indexProjectionSegments(originalSegments)
   const selectors: SegmentPairSelector[] = []
 
-  for (
-    let leftIndex = 0;
-    leftIndex < candidateSegments.length;
-    leftIndex += 1
-  ) {
-    const left = candidateSegments[leftIndex]
-    if (!left) continue
-
-    for (
-      let rightIndex = leftIndex + 1;
-      rightIndex < candidateSegments.length;
-      rightIndex += 1
-    ) {
-      const right = candidateSegments[rightIndex]
-      if (
-        !right ||
-        left.z !== right.z ||
-        left.rootConnectionName === right.rootConnectionName ||
-        Math.max(left.start.x, left.end.x) <
-          Math.min(right.start.x, right.end.x) ||
-        Math.max(right.start.x, right.end.x) <
-          Math.min(left.start.x, left.end.x) ||
-        Math.max(left.start.y, left.end.y) <
-          Math.min(right.start.y, right.end.y) ||
-        Math.max(right.start.y, right.end.y) <
-          Math.min(left.start.y, left.end.y)
-      ) {
-        continue
-      }
-
+  visitProjectionSegmentPairs(
+    candidateSegments,
+    undefined,
+    "crossing",
+    (leftIndex, rightIndex) => {
+      const left = candidateSegments[leftIndex]!
+      const right = candidateSegments[rightIndex]!
       const [candidate] = getProjectionSegmentDistanceCandidates(left, right)
       if (
         !candidate ||
@@ -154,14 +132,14 @@ export const findNewProperSegmentCrossings = (
         candidate.rightT <= POSITION_EPSILON ||
         candidate.rightT >= 1 - POSITION_EPSILON
       ) {
-        continue
+        return
       }
 
       const originalLeft =
         originalSegmentIndex[left.routeIndex]?.[left.startIndex]
       const originalRight =
         originalSegmentIndex[right.routeIndex]?.[right.startIndex]
-      if (!originalLeft || !originalRight) continue
+      if (!originalLeft || !originalRight) return
       const [originalCandidate] = getProjectionSegmentDistanceCandidates(
         originalLeft,
         originalRight,
@@ -173,7 +151,7 @@ export const findNewProperSegmentCrossings = (
           originalCandidate.leftPoint.y - originalCandidate.rightPoint.y,
         ) <= POSITION_EPSILON
       ) {
-        continue
+        return
       }
 
       const leftAdjacent = findClosestAdjacentProjectionSegment(
@@ -215,58 +193,45 @@ export const findNewProperSegmentCrossings = (
           selectors.push(selector)
         }
       }
-    }
-  }
+    },
+  )
 
   return selectors
 }
 
-const getRoutePairClearanceViolations = (routes: HighDensityRoute[]) => {
+const getRoutePairClearanceViolations = (
+  routes: HighDensityRoute[],
+  previous?: { pairs: RoutePair[]; moved: ReadonlySet<number> },
+): RoutePair[] => {
   const segments = collectProjectionSegments(routes)
-  const violatingRoutePairs: RoutePair[] = []
-  for (let leftIndex = 0; leftIndex < segments.length; leftIndex += 1) {
-    const left = segments[leftIndex]
-    if (!left) continue
-    for (
-      let rightIndex = leftIndex + 1;
-      rightIndex < segments.length;
-      rightIndex += 1
-    ) {
-      const right = segments[rightIndex]
-      if (
-        !right ||
-        left.z !== right.z ||
-        left.rootConnectionName === right.rootConnectionName
-      ) {
-        continue
-      }
-      const clearance = left.traceRadius + right.traceRadius
-      if (
-        Math.max(left.start.x, left.end.x) + clearance <
-          Math.min(right.start.x, right.end.x) ||
-        Math.max(right.start.x, right.end.x) + clearance <
-          Math.min(left.start.x, left.end.x) ||
-        Math.max(left.start.y, left.end.y) + clearance <
-          Math.min(right.start.y, right.end.y) ||
-        Math.max(right.start.y, right.end.y) + clearance <
-          Math.min(left.start.y, left.end.y)
-      ) {
-        continue
-      }
+  // A candidate changes one route, then optionally projects its new neighbours.
+  // All pairs outside the changed set have exactly the previous geometry.
+  const violatingRoutePairs = previous
+    ? previous.pairs.filter(
+        ([a, b]) => !previous.moved.has(a) && !previous.moved.has(b),
+      )
+    : []
+  visitProjectionSegmentPairs(
+    segments,
+    previous?.moved,
+    "contact",
+    (leftIndex, rightIndex, clearance) => {
+      const left = segments[leftIndex]!
+      const right = segments[rightIndex]!
       const [candidate] = getProjectionSegmentDistanceCandidates(left, right)
-      if (!candidate) continue
+      if (!candidate) return
       const distance = getVectorLength(
         candidate.leftPoint.x - candidate.rightPoint.x,
         candidate.leftPoint.y - candidate.rightPoint.y,
       )
-      if (distance + POSITION_EPSILON < left.traceRadius + right.traceRadius) {
+      if (distance + POSITION_EPSILON < clearance) {
         const pair = getRoutePair(left.routeIndex, right.routeIndex)
         if (!includesRoutePair(violatingRoutePairs, pair)) {
           violatingRoutePairs.push(pair)
         }
       }
-    }
-  }
+    },
+  )
   return violatingRoutePairs
 }
 
@@ -418,8 +383,13 @@ export const findAlignedTopologyCandidate = (
           if (!insideBounds) continue
           candidateRoute.vias = deriveVias(candidateRoute)
           let evaluatedRoutes = candidateRoutes
-          let candidateViolationPairs =
-            getRoutePairClearanceViolations(evaluatedRoutes)
+          let candidateViolationPairs = getRoutePairClearanceViolations(
+            evaluatedRoutes,
+            {
+              pairs: baselineViolationPairs,
+              moved: new Set([movableRouteIndex]),
+            },
+          )
           const closureRouteIndexes = new Set<number>()
           for (const [
             leftRouteIndex,
@@ -446,13 +416,28 @@ export const findAlignedTopologyCandidate = (
             }
           }
           if (closureRouteIndexes.size > 0) {
+            // Projection can only move new neighbours. If a protected pair
+            // still violates clearance and neither route can move, both the
+            // candidate and its projection would be rejected.
+            if (
+              protectedRoutePairs.some(
+                (pair) =>
+                  !closureRouteIndexes.has(pair[0]) &&
+                  !closureRouteIndexes.has(pair[1]) &&
+                  includesRoutePair(candidateViolationPairs, pair),
+              )
+            ) {
+              continue
+            }
             const projectedRoutes = applySelectedRouteSegmentClearance(
               node,
               structuredClone(candidateRoutes),
               closureRouteIndexes,
             )
-            const projectedViolationPairs =
-              getRoutePairClearanceViolations(projectedRoutes)
+            const projectedViolationPairs = getRoutePairClearanceViolations(
+              projectedRoutes,
+              { pairs: candidateViolationPairs, moved: closureRouteIndexes },
+            )
             const projectedPreservesProtectedClearance =
               protectedRoutePairs.every(
                 (pair) => !includesRoutePair(projectedViolationPairs, pair),
