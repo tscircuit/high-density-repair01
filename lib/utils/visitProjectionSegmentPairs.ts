@@ -12,7 +12,9 @@ type SegmentBlock = {
 }
 
 type PairCheck =
-  "crossing" | "contact" | { traceClearance: number; slack: number }
+  | "crossing"
+  | "contact"
+  | { traceClearance: number; slack: number }
 
 type PairVisitor = (
   leftIndex: number,
